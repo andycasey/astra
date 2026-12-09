@@ -7,7 +7,7 @@ from sdsstools.configuration import get_config
 from astra.utils import log, Timer, resolve_task, resolve_model, get_return_type, expects_source_types, expects_spectrum_types, version_string_to_integer, get_task_group_by_string
 
 NAME = "astra"
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # Data products must be readable by other people (e.g., for the SAS and data releases). Files and
 # directories otherwise take their mode from whatever umask the process inherits, and Slurm or

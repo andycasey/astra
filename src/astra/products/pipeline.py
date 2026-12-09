@@ -674,6 +674,8 @@ def _create_pipeline_product(
 
     hdu_list = fits.HDUList(hdus)
     hdu_list.writeto(path, overwrite=overwrite)
+    # Set the mode explicitly: a default ACL on a parent directory overrides the umask.
+    os.chmod(path, 0o644)
     return (path, hdu_list) if full_output else path
 
 

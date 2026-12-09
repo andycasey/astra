@@ -172,6 +172,8 @@ def create_astra_best_product(
         os.system(f"gzip -f {path}")
         path += ".gz"
 
+    # Set the mode explicitly: a default ACL on a parent directory overrides the umask.
+    os.chmod(path, 0o644)
     return (path, hdu_list) if full_output else path
 
 

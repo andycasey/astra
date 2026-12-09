@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 from inspect import isgeneratorfunction
 from decorator import decorator
@@ -7,6 +8,11 @@ from astra.utils import log, Timer, resolve_task, resolve_model, get_return_type
 
 NAME = "astra"
 __version__ = "1.0.0"
+
+# Data products must be readable by other people (e.g., for the SAS and data releases). Files and
+# directories otherwise take their mode from whatever umask the process inherits, and Slurm or
+# Airflow jobs can inherit a restrictive one (e.g., 027), which leaves products unreadable.
+os.umask(0o022)
 
 @decorator
 def task(

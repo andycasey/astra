@@ -670,7 +670,25 @@ class Source(BaseModel):
 
 @cache
 def get_carton_to_bit_mapping():
+    """
+    Read the carton-to-bit mapping from the highest-versioned file shipped with sdss-semaphore,
+    sorted by bit.
+
+    The migration sets `sdss5_target_flags` with this same mapping, so reading the flags back must
+    use it too: an older file lacks the newer cartons' bits (e.g. v3 stops at bit 562, v4 at 577).
+    """
+    import re
+    from importlib import resources
     from astropy.table import Table
-    t = Table.read(expand_path("$MWM_ASTRA/aux/targeting-bits/sdss5_target_3_with_groups.csv"))
+
+    etc_dir = resources.files("sdss_semaphore").joinpath("etc")
+    pattern = re.compile(r"sdss5_target_(\d+)_with_groups\.csv$")
+    candidates = [
+        (int(match.group(1)), entry)
+        for entry in etc_dir.iterdir()
+        if (match := pattern.match(entry.name))
+    ]
+    _, path = max(candidates, key=lambda x: x[0])
+    t = Table.read(path)
     t.sort("bit")
     return t

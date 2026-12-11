@@ -1,26 +1,12 @@
 import datetime
-import re
-from importlib import resources
 from peewee import fn, chunked
 from tqdm import tqdm
 from astra.models.base import database
-from astra.models.source import Source
+from astra.models.source import Source, get_carton_to_bit_mapping
 from astra.utils import log, expand_path
 from astropy.table import Table
 from astropy.table import join
 from astra.migrations.utils import NoQueue
-
-def get_carton_to_bit_mapping():
-    """Read the carton-to-bit mapping from the highest-versioned file shipped with sdss-semaphore."""
-    etc_dir = resources.files("sdss_semaphore").joinpath("etc")
-    pattern = re.compile(r"sdss5_target_(\d+)_with_groups\.csv$")
-    candidates = [
-        (int(match.group(1)), entry)
-        for entry in etc_dir.iterdir()
-        if (match := pattern.match(entry.name))
-    ]
-    _, path = max(candidates, key=lambda x: x[0])
-    return Table.read(path)
 
 def migrate_targeting_cartons(where=(Source.sdss5_target_flags == b""), batch_size=500, queue=None):
 

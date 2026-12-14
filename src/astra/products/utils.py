@@ -336,11 +336,20 @@ def get_binary_table_hdu(
             continue
 
     data = { name: [] for name in fields.keys() }
+    # A query wrapped as `SELECT * FROM (...)` (see `sort_by_sdss_id`) returns rows keyed by
+    # database column name, not field name. They differ for foreign keys declared without
+    # `column_name`, e.g. `BossCombinedSpectrum.spectrum_pk` is stored as `spectrum_pk_id`.
+    column_to_name = {
+        field.column_name: name
+        for name, field in fields.items()
+        if getattr(field, "column_name", name) != name
+    }
     total = 0
     for result in tqdm(q.iterator()):
         total += 1
-        if isinstance(result, dict):        
+        if isinstance(result, dict):
             for name, value in result.items():
+                name = column_to_name.get(name, name)
                 if value is None:
                     value = column_fill_values[name]                    
                 data[name].append(value)

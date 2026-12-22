@@ -51,12 +51,18 @@ RUN2DS = "--run2ds v6_2_1"
 # Each sdss-np task uses pool_slots equal to its --nodes. Tasks that don't fit wait their turn.
 SDSS_NP_POOL = "ipl5_np"
 
-# mwm product creation ran at ~50k sources/hour/node in DR21 (OPENBLAS_NUM_THREADS=1, 16 procs).
-# astra_101 has ~10.1M sources, all needing new products: ~200 node-hours.
-# 2 nodes x 2M sources is ~20 h of work per batch, inside the 60 h limit; ~5 batches in all.
+# mwm product creation ran at ~50k sources/hour/node in DR21 (OPENBLAS_NUM_THREADS=1, 16 procs),
+# but ~20-25k/hour/node for astra_101 sources (most have BOSS spectra to coadd). 2M-source batches
+# hit the 60 h limit: a few slow processes kept both nodes' pool slots for a day after the rest
+# had finished. 1M per batch keeps each batch to about a day and shortens that tail.
 MWM_NODES = 2
-MWM_LIMIT = 2_000_000
-ASTRA_STAR_NODES = 1
+MWM_LIMIT = 1_000_000
+# astraStar ASPCAP is limited by reading the 1.0.0 FERRE output files over NFS (~1.6 GB/s per node,
+# ~5k sources/hour; 16 and 48 processes per node gave the same rate). A second node adds its own
+# NFS client. The batch is sized to finish inside a day so it doesn't hold daily runs open.
+ASTRA_STAR_NODES = 2
+ASTRA_STAR_PROCS = 24
+ASTRA_STAR_LIMIT = 200_000
 SLAM_NODES = 1
 
 # BOSSNet (PyTorch) and LineForest (TensorFlow) run many processes per node. Left alone, each
@@ -69,13 +75,17 @@ BOSS_PROCS = 32
 # MDwarfType runs a pool of 4 workers inside each process, so 16 processes is ~80 workers per node.
 # With no --procs, one process had to queue all 9.6M visits before collecting any result.
 MDWARF_PROCS = 16
+SNOW_WHITE_PROCS = 8
 # BOSSNet gets the first free pool slot: Airflow starts the highest priority_weight first.
 BOSSNET_PRIORITY = 10
 
 SKIP_IF_EMPTY = "--empty-exit-code 99"
-# Star-level BOSS pipelines run after mwm (which makes the BossCombinedSpectrum rows), but mwm is
-# skipped once every source has products. Run anyway in that case; still blocked if mwm fails.
-AFTER_MWM = "none_failed"
+# Star-level BOSS pipelines run after mwm (which makes the BossCombinedSpectrum rows), whatever
+# mwm's outcome: success, skipped (nothing left to do), or failed. A batch that hits its Slurm time
+# limit is marked failed but its products are saved, and every step only processes what is new, so
+# the pipelines should still run on the combined spectra that exist. With "none_failed", the
+# 2026-12-11 mwm timeout left ~790k sources' combined spectra unprocessed.
+AFTER_MWM = "all_done"
 
 
 # QA scripts live in the repository this file is symlinked from; run them with the interpreter that
@@ -115,9 +125,11 @@ with DAG(
     "IPL5",
     start_date=datetime(2026, 12, 11),
     schedule="0 12 * * *", # 8 am ET
-    # Two runs can overlap, but no task runs in more than one run at a time, so the
+    # Runs can overlap, but no task runs in more than one run at a time, so the
     # incremental pipelines never process the same spectra twice or clobber the same file.
-    max_active_runs=2,
+    # 3, not 2: long tasks (astraStar's 48 h jobs, star pipelines queued behind them) kept the
+    # two open runs from finishing, so no new run (and no new mwm batch) could start.
+    max_active_runs=3,
     dagrun_timeout=timedelta(days=7),
     catchup=False,
     is_paused_upon_creation=True,
@@ -160,7 +172,7 @@ with DAG(
         # Incremental: only sources without an up-to-date astraStarASPCAP product.
         BashOperator(
             task_id="create_astra_star_product",
-            bash_command=f'OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 astra srun astra.products.pipeline.create_astraStar_and_astraVisit_products --pipeline ASPCAP --nodes {ASTRA_STAR_NODES} --procs 16 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
+            bash_command=f'OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 astra srun astra.products.pipeline.create_astraStar_and_astraVisit_products --pipeline ASPCAP --limit {ASTRA_STAR_LIMIT} --nodes {ASTRA_STAR_NODES} --procs {ASTRA_STAR_PROCS} --mem 0 {SKIP_IF_EMPTY} --time="24:00:00"',
             pool=SDSS_NP_POOL,
             pool_slots=ASTRA_STAR_NODES,
         )
@@ -216,38 +228,39 @@ with DAG(
             pool=SDSS_NP_POOL,
         )
 
-    # SnowWhite is off until the snow_white PR is merged.
-    # CORV is off with it: CORV reads SnowWhite classifications, and without them it writes a
-    # "no WD classification" result for every white dwarf. Those rows count as processed, so the
-    # spectra would not be fitted once SnowWhite results exist.
-    # with TaskGroup(group_id="SnowWhite") as snowwhite:
-    #     snow_white_filter = BashOperator(
-    #         task_id="star_filter",
-    #         bash_command="astra run astra.pipelines.snow_white.snow_white_filter BossCombinedSpectrum",
-    #         trigger_rule=AFTER_MWM,
-    #     )
-    #     snow_white_filter >> pipeline_with_summary(
-    #         "star",
-    #         f'astra srun snow_white BossCombinedSpectrum --nodes 1 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
-    #         "astraAllStarSnowWhite",
-    #         pool=SDSS_NP_POOL,
-    #     ) >> BashOperator(
-    #         # DR20 (0.8.1) made astraStar files for SnowWhite only (~30k); the other BOSS
-    #         # pipelines only get astraAll* summary files.
-    #         task_id="create_astra_star_product",
-    #         bash_command=f'OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 astra srun astra.products.pipeline.create_astraStar_and_astraVisit_products --pipeline SnowWhite --nodes 1 --procs 16 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
-    #         pool=SDSS_NP_POOL,
-    #         trigger_rule="none_failed",
-    #     )
-    #
-    # with TaskGroup(group_id="CORV") as corv:
-    #     pipeline_with_summary(
-    #         "visit",
-    #         f'astra srun corv --nodes 1 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
-    #         "astraAllVisitCorv",
-    #         pool=SDSS_NP_POOL,
-    #         trigger_rule="none_failed",
-    #     )
+    # SnowWhite classifies the mwm_wd combined spectra and fits the DA types (DR20: 56k classified, 33k fitted,
+    # ~2.5 s each). The filter writes a flag_not_mwm_wd row for everything else first, so the srun only sees WDs.
+    with TaskGroup(group_id="SnowWhite") as snowwhite:
+        snow_white_filter = BashOperator(
+            task_id="star_filter",
+            bash_command="astra run astra.pipelines.snow_white.snow_white_filter BossCombinedSpectrum",
+            trigger_rule=AFTER_MWM,
+        )
+        snow_white_filter >> pipeline_with_summary(
+            "star",
+            f'{ONE_THREAD} astra srun snow_white BossCombinedSpectrum --nodes 1 --procs {SNOW_WHITE_PROCS} --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
+            "astraAllStarSnowWhite",
+            pool=SDSS_NP_POOL,
+        ) >> BashOperator(
+            # DR20 (0.8.1) made astraStar files for SnowWhite only (~30k); the other BOSS
+            # pipelines only get astraAll* summary files.
+            task_id="create_astra_star_product",
+            bash_command=f'{ONE_THREAD} astra srun astra.products.pipeline.create_astraStar_and_astraVisit_products --pipeline SnowWhite --nodes 1 --procs 16 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
+            pool=SDSS_NP_POOL,
+            trigger_rule="none_failed",
+        )
+
+    # CORV reads SnowWhite classifications, so it must run after SnowWhite. A visit with no classification
+    # gets a "no WD classification" row, which counts as processed and would never be refitted.
+    # none_failed: if SnowWhite fails, CORV doesn't run. CORV runs its own 32-worker process pool.
+    with TaskGroup(group_id="CORV") as corv:
+        pipeline_with_summary(
+            "visit",
+            f'{ONE_THREAD} astra srun corv --nodes 1 --mem 0 {SKIP_IF_EMPTY} --time="48:00:00"',
+            "astraAllVisitCorv",
+            pool=SDSS_NP_POOL,
+            trigger_rule="none_failed",
+        )
 
     check_first_run >> (first_run, begin)
     first_run >> apogee_summary_products
@@ -255,7 +268,7 @@ with DAG(
     begin >> (spectrum_products, aspcap, bossnet, lineforest, mdwarftype)
     mwm >> summary_spectrum_products
     mwm >> (bossnet_star, lineforest_star, slam_star, mdwarftype_star)
-    # mwm >> snowwhite >> corv
+    mwm >> snowwhite >> corv
 
     # QA goes last. Keep this block at the end: it hangs off every task that has nothing downstream.
     leaves = [task for task in dag.tasks if not task.downstream_list]

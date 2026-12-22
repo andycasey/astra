@@ -41,6 +41,9 @@ def corv(
         try:
             is_mwm_wd = "mwm_wd" in spectrum.source.sdss5_cartons["program"]
         except:
+            is_mwm_wd = False
+
+        if not is_mwm_wd:
             yield Corv.from_spectrum(spectrum, flag_not_mwm_wd=True)
             continue
 

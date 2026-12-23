@@ -59,10 +59,11 @@ MWM_NODES = 2
 MWM_LIMIT = 1_000_000
 # astraStar ASPCAP is limited by reading the 1.0.0 FERRE output files over NFS (~1.6 GB/s per node,
 # ~5k sources/hour; 16 and 48 processes per node gave the same rate). A second node adds its own
-# NFS client. The batch is sized to finish inside a day so it doesn't hold daily runs open.
+# NFS client: 2 nodes x 24 procs measured ~16k sources/hour (200k in 12.5 h, 2026-12-22). The batch
+# is sized to finish inside a day (~22 h) so it doesn't hold daily runs open.
 ASTRA_STAR_NODES = 2
 ASTRA_STAR_PROCS = 24
-ASTRA_STAR_LIMIT = 200_000
+ASTRA_STAR_LIMIT = 350_000
 SLAM_NODES = 1
 
 # BOSSNet (PyTorch) and LineForest (TensorFlow) run many processes per node. Left alone, each

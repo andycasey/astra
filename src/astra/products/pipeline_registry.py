@@ -22,6 +22,12 @@ def _aspcap_where(model):
     return model.ferre_index.is_null(False)
 
 
+def _snow_white_where(model):
+    # snow_white_filter writes a placeholder row (no pixel data) for every non-mwm_wd spectrum;
+    # those raise inside `_create_pipeline_product` if included, and there are millions of them.
+    return model.result_flags.bin_and(model.flag_not_mwm_wd._value) == 0
+
+
 PIPELINES = {
     "ASPCAP": PipelineSpec("aspcap.ASPCAP", where=_aspcap_where, create_visit=False),
     "ApogeeNet": PipelineSpec("apogeenet.ApogeeNet"),
@@ -32,6 +38,6 @@ PIPELINES = {
     "Slam": PipelineSpec("slam.Slam", create_visit=False),
     "MDwarfType": PipelineSpec("mdwarftype.MDwarfType"),
     "Corv": PipelineSpec("corv.Corv", create_star=False),
-    "SnowWhite": PipelineSpec("snow_white.SnowWhite", create_visit=False),
+    "SnowWhite": PipelineSpec("snow_white.SnowWhite", where=_snow_white_where, create_visit=False),
     "ThePayne": PipelineSpec("the_payne.ThePayne", create_visit=False),
 }
